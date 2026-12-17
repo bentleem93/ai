@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MicroLLM — ChromeOS Plain Script Edition</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --panel: #131a2a;
+    --border: #263147;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --user-bg: #2563eb;
+    --bot-bg: #182236;
+    --success: #10b981;
+    --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--text); display: flex; justify-content: center; height: 100vh; }
+  .app { width: 100%; max-width: 860px; display: flex; flex-direction: column; height: 100vh; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
+  header { padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 1.15rem; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 0.72rem; background: #0b0f19; border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; color: var(--muted); }
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .file-box { background: #1e293b; border: 1px dashed var(--warn); padding: 6px 12px; border-radius: 8px; font-size: 0.82rem; color: var(--text); }
+  .progress-wrap { background: #080b12; padding: 10px 20px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .progress-header { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--warn); font-weight: 600; gap: 10px; }
+  .bar-bg { width: 100%; height: 6px; background: var(--border); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s ease; }
+  .chat-box { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 88%; padding: 14px 16px; border-radius: 14px; line-height: 1.55; font-size: 0.94rem; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--user-bg); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: var(--bot-bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+  .msg.system { align-self: center; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); color: var(--text); font-size: 0.86rem; max-width: 95%; text-align: left; }
+  .msg.system code { background: #0b0f19; padding: 2px 6px; border-radius: 4px; color: var(--warn); font-family: monospace; }
+  .meta { font-size: 0.72rem; color: var(--muted); margin-top: 6px; }
+  .suggestions { padding: 10px 20px; display: flex; gap: 8px; overflow-x: auto; border-top: 1px solid var(--border); background: #080b12; }
+  .chip { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+  .chip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .chip:disabled { opacity: 0.45; cursor: not-allowed; }
+  .input-area { padding: 14px 20px; background: var(--panel); border-top: 1px solid var(--border); display: flex; gap: 10px; }
+  input[type="text"] { flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 12px 14px; border-radius: 10px; font-size: 0.95rem; outline: none; }
+  input[type="text"]:focus { border-color: var(--accent); }
+  input[type="text"]:disabled { opacity: 0.5; }
+  button.send { background: var(--accent); color: #0b0f19; font-weight: 700; border: none; padding: 0 20px; border-radius: 10px; cursor: pointer; font-size: 0.95rem; }
+  button.send:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>MicroLLM <span class="badge">ChromeOS Direct File Picker</span></h1>
+    <div class="controls">
+      <div class="file-box">
+        <input type="file" id="filePicker" multiple />
+      </div>
+    </div>
+  </header>
+
+  <div class="progress-wrap">
+    <div class="progress-header">
+      <span id="statusText">Checking script status...</span>
+      <span id="pctText">0%</span>
+    </div>
+    <div class="bar-bg"><div class="bar-fill" id="progressBar"></div></div>
+  </div>
+
+  <div class="chat-box" id="chatBox">
+    <div class="msg system">
+      <strong>How to Load Your 3 Downloaded Files:</strong><br>
+      1. Look at the yellow status bar directly above this box—it should say <code>Script Active: Choose your 3 files above</code>.<br>
+      2. Click <strong>Choose Files</strong> in the top-right box.<br>
+      3. Hold <strong>Ctrl</strong> and click <code>encoder.json</code>, <code>vocab.bpe</code>, and <code>gpt2-10.onnx</code> (even if Chrome added <code>.txt</code> or <code>(1)</code> to the names, this version accepts them automatically!).<br>
+      4. Click <strong>Open</strong>.
+    </div>
+  </div>
+
+  <div class="suggestions">
+    <button type="button" class="chip" disabled onclick="askSample('A Ford 5.0 Coyote V8 engine is famous for')">Ford 5.0 Coyote V8</button>
+    <button type="button" class="chip" disabled onclick="askSample('The reason the sky looks blue during the day is')">Why is the sky blue?</button>
+    <button type="button" class="chip" disabled onclick="askSample('Three common causes of a rough idle in a car engine are')">Causes of rough idle</button>
+    <button type="button" class="chip" disabled onclick="askSample('In the year 2050, space exploration had')">Space story</button>
+  </div>
+
+  <form class="input-area" id="chatForm">
+    <input type="text" id="userInput" placeholder="Select your 3 files first, then type a prompt..." autocomplete="off" disabled required />
+    <button type="submit" class="send" id="sendBtn" disabled>Send</button>
+  </form>
+</div>
+
+<script>
+  window.onerror = function(msg, url, line) {
+    var st = document.getElementById('statusText');
+    if (st) st.textContent = 'JS Error (line ' + line + '): ' + msg;
+  };
+
+  var filePicker = document.getElementById('filePicker');
+  var statusText = document.getElementById('statusText');
+  var pctText = document.getElementById('pctText');
+  var progressBar = document.getElementById('progressBar');
+  var chatBox = document.getElementById('chatBox');
+  var chatForm = document.getElementById('chatForm');
+  var userInput = document.getElementById('userInput');
+  var sendBtn = document.getElementById('sendBtn');
+  var chips = document.querySelectorAll('.chip');
+
+  statusText.textContent = 'Script Active: Click "Choose Files" above and select your 3 files.';
+
+  var session = null;
+  var encoder = null;
+  var decoder = null;
+  var isGenerating = false;
+
+  function addMessage(text, sender) {
+    var div = document.createElement('div');
+    div.className = 'msg ' + sender;
+    div.textContent = text;
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+    return div;
+  }
+
+  function setInputsEnabled(enabled) {
+    userInput.disabled = !enabled;
+    sendBtn.disabled = !enabled;
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].disabled = !enabled;
+    }
+    if (enabled) userInput.focus();
+  }
+
+  function loadOrtScript() {
+    return new Promise(function(resolve, reject) {
+      if (typeof window.ort !== 'undefined') {
+        resolve();
+        return;
+      }
+      statusText.textContent = 'Loading ONNX WebAssembly engine from jsDelivr...';
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js';
+      s.onload = function() { resolve(); };
+      s.onerror = function() { reject(new Error('Could not load onnxruntime-web from cdn.jsdelivr.net. Check internet connection.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function buildTokenizer(vocab, bpeText) {
+    var keys = Object.keys(vocab);
+    var idToToken = new Array(keys.length);
+    for (var k = 0; k < keys.length; k++) {
+      var tok = keys[k];
+      idToToken[vocab[tok]] = tok;
+    }
+
+    var rawLines = bpeText.split('
+');
+    var lines = [];
+    for (var idx = 1; idx < rawLines.length; idx++) {
+      if (rawLines[idx].trim().length > 0) lines.push(rawLines[idx]);
+    }
+    var bpeRanks = new Map();
+    for (var r = 0; r < lines.length; r++) {
+      bpeRanks.set(lines[r], r);
+    }
+
+    var bs = [];
+    for (var i = 33; i <= 126; i++) bs.push(i);
+    for (var i = 161; i <= 172; i++) bs.push(i);
+    for (var i = 174; i <= 255; i++) bs.push(i);
+    var cs = bs.slice();
+    var n = 0;
+    for (var b = 0; b < 256; b++) {
+      if (bs.indexOf(b) === -1) {
+        bs.push(b);
+        cs.push(256 + n);
+        n++;
+      }
+    }
+    var byteEncoder = new Map();
+    var byteDecoder = new Map();
+    for (var i = 0; i < bs.length; i++) {
+      var ch = String.fromCharCode(cs[i]);
+      byteEncoder.set(bs[i], ch);
+      byteDecoder.set(ch, bs[i]);
+    }
+
+    // Simple word/punctuation splitter with zero complex escape sequences
+    var pat = new RegExp("'s|'t|'re|'ve|'m|'ll|'d| ?[A-Za-z]+| ?[0-9]+| ?[^A-Za-z0-9\s]+|\s+", "g");
+    var textEncoder = new TextEncoder();
+    var textDecoder = new TextDecoder('utf-8', { fatal: false });
+
+    function getPairs(word) {
+      var pairs = new Set();
+      var prev = word[0];
+      for (var i = 1; i < word.length; i++) {
+        pairs.add(prev + ' ' + word[i]);
+        prev = word[i];
+      }
+      return pairs;
+    }
+
+    function bpe(token) {
+      var word = token.split('');
+      var pairs = getPairs(word);
+      if (pairs.size === 0) return token;
+
+      while (true) {
+        var minPair = null;
+        var minRank = Infinity;
+        pairs.forEach(function(pair) {
+          var rank = bpeRanks.get(pair);
+          if (rank !== undefined && rank < minRank) {
+            minRank = rank;
+            minPair = pair;
+          }
+        });
+        if (!minPair) break;
+        var parts = minPair.split(' ');
+        var first = parts[0];
+        var second = parts[1];
+        var newWord = [];
+        var i = 0;
+        while (i < word.length) {
+          var j = word.indexOf(first, i);
+          if (j === -1) {
+            for (var x = i; x < word.length; x++) newWord.push(word[x]);
+            break;
+          }
+          for (var x = i; x < j; x++) newWord.push(word[x]);
+          i = j;
+          if (word[i] === first && i < word.length - 1 && word[i + 1] === second) {
+            newWord.push(first + second);
+            i += 2;
+          } else {
+            newWord.push(word[i]);
+            i += 1;
+          }
+        }
+        word = newWord;
+        if (word.length === 1) break;
+        pairs = getPairs(word);
+      }
+      return word.join(' ');
+    }
+
+    encoder = function(text) {
+      var bpeTokens = [];
+      var matches = text.match(pat) || [];
+      for (var m = 0; m < matches.length; m++) {
+        var bytes = textEncoder.encode(matches[m]);
+        var mapped = '';
+        for (var b = 0; b < bytes.length; b++) mapped += byteEncoder.get(bytes[b]);
+        var subTokens = bpe(mapped).split(' ');
+        for (var s = 0; s < subTokens.length; s++) {
+          var st = subTokens[s];
+          if (vocab[st] !== undefined) bpeTokens.push(vocab[st]);
+        }
+      }
+      return bpeTokens;
+    };
+
+    decoder = function(ids) {
+      var text = '';
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        if (idToToken[id] !== undefined) text += idToToken[id];
+      }
+      var bytes = [];
+      for (var c = 0; c < text.length; c++) {
+        var ch = text[c];
+        if (byteDecoder.has(ch)) bytes.push(byteDecoder.get(ch));
+      }
+      return textDecoder.decode(new Uint8Array(bytes));
+    };
+  }
+
+  filePicker.addEventListener('change', async function(e) {
+    var files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    var names = files.map(function(f) { return f.name; }).join(', ');
+    statusText.textContent = 'Selected ' + files.length + ' file(s): ' + names;
+
+    // Match flexibly even if ChromeOS renamed files to encoder.json.txt or gpt2-10 (1).onnx
+    var encFile = files.find(function(f) { return f.name.toLowerCase().indexOf('encoder') !== -1; });
+    var bpeFile = files.find(function(f) { return f.name.toLowerCase().indexOf('vocab') !== -1; });
+    var onnxFile = files.find(function(f) { return f.name.toLowerCase().indexOf('gpt2') !== -1 && f.name.toLowerCase().indexOf('.onnx') !== -1; });
+
+    if (!encFile || !bpeFile || !onnxFile) {
+      var missing = [];
+      if (!encFile) missing.push('encoder.json');
+      if (!bpeFile) missing.push('vocab.bpe');
+      if (!onnxFile) missing.push('gpt2-10.onnx');
+      statusText.textContent = 'Missing: ' + missing.join(', ') + ' (You picked: ' + names + ')';
+      addMessage('You selected: ' + names + '. Please highlight all 3 files together (encoder.json, vocab.bpe, and gpt2-10.onnx) and click Open.', 'system');
+      return;
+    }
+
+    setInputsEnabled(false);
+
+    try {
+      statusText.textContent = 'Step 1/4: Reading ' + encFile.name + ' and ' + bpeFile.name + '...';
+      progressBar.style.width = '20%';
+      pctText.textContent = '20%';
+      var encText = await encFile.text();
+      var bpeText = await bpeFile.text();
+      buildTokenizer(JSON.parse(encText), bpeText);
+
+      statusText.textContent = 'Step 2/4: Reading ' + onnxFile.name + ' (' + (onnxFile.size / 1048576).toFixed(1) + ' MB) into memory...';
+      progressBar.style.width = '45%';
+      pctText.textContent = '45%';
+      var modelBuf = await onnxFile.arrayBuffer();
+
+      statusText.textContent = 'Step 3/4: Loading ONNX WebAssembly runtime...';
+      progressBar.style.width = '70%';
+      pctText.textContent = '70%';
+      await loadOrtScript();
+      ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.proxy = false;
+
+      statusText.textContent = 'Step 4/4: Compiling 124M-parameter neural network (~5-10 seconds)...';
+      progressBar.style.width = '85%';
+      pctText.textContent = '85%';
+      session = await ort.InferenceSession.create(new Uint8Array(modelBuf), {
+        executionProviders: ['wasm']
+      });
+
+      progressBar.style.width = '100%';
+      pctText.textContent = '100%';
+      statusText.textContent = 'Ready! Running GPT-2 100% locally on your Chromebook.';
+      addMessage('Brain loaded! Type a sentence starter or question below—I will generate original text token-by-token.', 'bot');
+      setInputsEnabled(true);
+    } catch (err) {
+      statusText.textContent = 'Error: ' + err.message;
+      addMessage('Error loading model: ' + err.message, 'system');
+    }
+  });
+
+  function sampleTopK(logits, k, temperature, penaltyIds) {
+    var adjusted = new Float32Array(logits.length);
+    for (var i = 0; i < logits.length; i++) {
+      var val = logits[i];
+      if (penaltyIds.indexOf(i) !== -1) {
+        val = val < 0 ? val * 1.2 : val / 1.2;
+      }
+      adjusted[i] = val / temperature;
+    }
+
+    var indices = new Array(adjusted.length);
+    for (var i = 0; i < adjusted.length; i++) indices[i] = i;
+    indices.sort(function(a, b) { return adjusted[b] - adjusted[a]; });
+    var topIndices = indices.slice(0, k);
+
+    var maxLogit = -Infinity;
+    for (var i = 0; i < topIndices.length; i++) {
+      if (adjusted[topIndices[i]] > maxLogit) maxLogit = adjusted[topIndices[i]];
+    }
+
+    var sumExp = 0;
+    var probs = new Float32Array(k);
+    for (var i = 0; i < k; i++) {
+      var p = Math.exp(adjusted[topIndices[i]] - maxLogit);
+      probs[i] = p;
+      sumExp += p;
+    }
+
+    var r = Math.random() * sumExp;
+    for (var i = 0; i < k; i++) {
+      r -= probs[i];
+      if (r <= 0) return topIndices[i];
+    }
+    return topIndices[0];
+  }
+
+  async function generateReply(promptText) {
+    if (!session || isGenerating) return;
+    isGenerating = true;
+    setInputsEnabled(false);
+
+    addMessage(promptText, 'user');
+    var botBubble = addMessage('Thinking...', 'bot');
+    var t0 = performance.now();
+
+    try {
+      var tokens = encoder(promptText);
+      if (tokens.length === 0) tokens.push(50256);
+      var generatedTokens = [];
+      var maxNewTokens = 55;
+
+      for (var step = 0; step < maxNewTokens; step++) {
+        var seqLen = tokens.length;
+        var inputData = new BigInt64Array(seqLen);
+        for (var i = 0; i < seqLen; i++) inputData[i] = BigInt(tokens[i]);
+
+        var inputTensor = new ort.Tensor('int64', inputData, [1, 1, seqLen]);
+        var results = await session.run({ input1: inputTensor });
+        var outputTensor = results.output1;
+        var vocabSize = outputTensor.dims[outputTensor.dims.length - 1];
+        var lastLogitsOffset = (seqLen - 1) * vocabSize;
+        var lastLogits = outputTensor.data.subarray(lastLogitsOffset, lastLogitsOffset + vocabSize);
+
+        var nextToken = sampleTopK(lastLogits, 30, 0.75, tokens.slice(-20));
+        if (nextToken === 50256) break;
+
+        tokens.push(nextToken);
+        generatedTokens.push(nextToken);
+        botBubble.textContent = promptText + decoder(generatedTokens);
+        chatBox.scrollTop = chatBox.scrollHeight;
+        await new Promise(function(r) { setTimeout(r, 0); });
+      }
+
+      var secs = ((performance.now() - t0) / 1000).toFixed(1);
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = 'Generated ' + generatedTokens.length + ' tokens in ' + secs + 's via GPT-2 • 100% Local';
+      botBubble.appendChild(meta);
+    } catch (err) {
+      botBubble.textContent = 'Generation error: ' + err.message;
+    } finally {
+      isGenerating = false;
+      setInputsEnabled(true);
+    }
+  }
+
+  window.askSample = function(q) {
+    if (isGenerating || !session) return;
+    generateReply(q);
+  };
+
+  chatForm.addEventListener('submit', function(e) {
+    e.preventDefault();
+    var text = userInput.value.trim();
+    if (!text) return;
+    userInput.value = '';
+    generateReply(text);
+  });
+</script>
+</body>
+</html>
